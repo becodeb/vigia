@@ -127,6 +127,7 @@ function publicState() {
     pi: state.pi && { ...state.pi, ageMs: now - state.pi.lastSeen },
     dnsIp: state.probes?.dns?.ip || null,
     ssh: state.probes?.ssh || null,
+    router: state.probes?.router ? { ...state.probes.router, everOk: !!state.routerEverOk } : null,
     items: Object.values(state.items).map((i) => ({
       id: i.id,
       kind: i.kind,

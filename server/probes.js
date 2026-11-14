@@ -1,5 +1,6 @@
 import net from 'node:net';
 import dns from 'node:dns/promises';
+import { execFile } from 'node:child_process';
 
 export async function probeWeb(host) {
   try {
@@ -37,13 +38,38 @@ export async function probeDns(host) {
   }
 }
 
+// ICMP ping via busybox (unprivileged ICMP sockets work in Docker). Used on the home router's public IP.
+export function probePing(ip) {
+  return new Promise((resolve) => {
+    if (!ip) return resolve({ ok: false, detail: 'no IP known' });
+    execFile('ping', ['-c', '3', '-W', '2', ip], { timeout: 10000 }, (err, stdout) => {
+      const m = /(\d+) (?:packets )?received/.exec(stdout || '');
+      const got = m ? Number(m[1]) : 0;
+      resolve({ ok: got > 0, detail: got > 0 ? `${got}/3 replies` : 'no reply' });
+    });
+  });
+}
+
+// Freshest known public IP of the home connection: Pi report, home PCs (seen by the server), DNS.
+export function homeIp(state) {
+  const cands = [];
+  if (state.pi?.publicIp) cands.push([state.pi.lastSeen, state.pi.publicIp]);
+  for (const h of Object.values(state.home || {})) if (h.ip) cands.push([h.lastSeen, h.ip]);
+  cands.sort((a, b) => b[0] - a[0]);
+  return cands[0]?.[1] || state.probes?.dns?.ip || null;
+}
+
 export async function runProbes(state, cfg, now = Date.now()) {
   const webs = Object.values(state.items).filter((i) => i.kind === 'web' && !i.missing);
-  const [ssh, dnsRes, ...webRes] = await Promise.all([
+  const routerIp = homeIp(state);
+  const [ssh, dnsRes, router, ...webRes] = await Promise.all([
     probeTcp(cfg.piHost, cfg.piSshPort),
     probeDns(cfg.piHost),
+    probePing(routerIp),
     ...webs.map((w) => probeWeb(w.id.replace(/^web:/, ''))),
   ]);
-  state.probes = { ssh: { ...ssh, ts: now }, dns: { ...dnsRes, ts: now } };
+  state.probes = { ssh: { ...ssh, ts: now }, dns: { ...dnsRes, ts: now }, router: { ...router, ip: routerIp, ts: now } };
+  // Only trust "router silent" as an outage signal once WAN ping has been seen working.
+  if (router.ok) state.routerEverOk = true;
   webs.forEach((w, i) => (w.ext = { ...webRes[i], ts: now }));
 }

@@ -106,6 +106,13 @@ export function diagnose(state, now, cfg = {}) {
     }
     return result('down', 'PI_OFF', 'Pi is off or hung', `${lastPi}. Home PCs are online but cannot reach it.${extLine}`, items);
   }
+  const router = state.probes?.router && now - state.probes.router.ts <= EXT_STALE_MS ? state.probes.router : null;
+  if (router?.ok) {
+    return result('down', 'PI_OFF', 'Pi is off, hung or disconnected', `${lastPi}. Home internet is up: the router answers ping at ${router.ip}.${extLine}`, items);
+  }
+  if (router && state.routerEverOk) {
+    return result('down', 'HOME_OFFLINE', 'Home internet or power is out', `${lastPi}. The home router stopped answering ping at ${router.ip}.${extLine}${seen}`, items);
+  }
   return result(
     'down',
     'HOME_OFFLINE_OR_UNKNOWN',

@@ -165,3 +165,16 @@ test('ignored items are not rediscovered', () => {
   mergePiHeartbeat(st, { items: [{ id: 'web:x.example', kind: 'web', name: 'x.example', ok: true }] }, 1);
   assert.equal(st.items['web:x.example'], undefined);
 });
+
+test('router answering while Pi is silent means the Pi is off', () => {
+  const now = 10_000_000;
+  const st = { pi: { lastSeen: now - 600_000 }, items: {}, home: {}, probes: { router: { ok: true, ip: '1.2.3.4', ts: now } } };
+  assert.equal(diagnose(st, now).code, 'PI_OFF');
+});
+test('router silent means home outage only if WAN ping ever worked', () => {
+  const now = 10_000_000;
+  const st = { pi: { lastSeen: now - 600_000 }, items: {}, home: {}, probes: { router: { ok: false, ip: '1.2.3.4', ts: now } } };
+  assert.equal(diagnose(st, now).code, 'HOME_OFFLINE_OR_UNKNOWN');
+  st.routerEverOk = true;
+  assert.equal(diagnose(st, now).code, 'HOME_OFFLINE');
+});

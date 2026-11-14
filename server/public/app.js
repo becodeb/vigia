@@ -79,6 +79,7 @@ function render(s) {
     ['Public IP (Pi)', pi?.publicIp || '-'],
     [`DNS ${s.piHost}`, s.dnsIp || '-'],
     ['SSH from outside', s.ssh ? (s.ssh.ok ? 'open' : 'closed') : '-'],
+    ['Home router ping', s.router ? (s.router.ok ? `answers (${s.router.ip})` : s.router.everOk ? `NO REPLY (${s.router.ip})` : 'WAN ping not enabled yet') : '-'],
   ];
   $('vitals').replaceChildren(...vit.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, String(v)))));
 
