@@ -115,7 +115,7 @@ test('missing items are ignored by the diagnosis', () => {
 // ---- notifications
 function evalN(st, n = 1) {
   let lines = [];
-  for (let i = 0; i < n; i++) lines = evaluateNotifications(st, diagnose(st, NOW, cfg), true);
+  for (let i = 0; i < n; i++) lines = evaluateNotifications(st, diagnose(st, NOW, cfg), true, NOW);
   return lines;
 }
 
@@ -177,4 +177,32 @@ test('router silent means home outage only if WAN ping ever worked', () => {
   assert.equal(diagnose(st, now).code, 'HOME_OFFLINE_OR_UNKNOWN');
   st.routerEverOk = true;
   assert.equal(diagnose(st, now).code, 'HOME_OFFLINE');
+});
+
+test('settle: unsettled failing container keeps diag OK and emits no line; settled one does', () => {
+  const settleMs = 24 * 60 * MIN;
+  const c = { ...cfg, settleMs };
+  const young = mk({ items: [item('container:x', 'container', { ok: false, firstSeen: NOW - MIN })] });
+  const dy = diagnose(young, NOW, c);
+  assert.equal(dy.code, 'OK');
+  assert.equal(dy.items['container:x'].status, 'down');
+  evaluateNotifications(young, dy, true, NOW, settleMs);
+  assert.deepEqual(evaluateNotifications(young, dy, true, NOW + MIN, settleMs), []);
+  const old = mk({ items: [item('container:x', 'container', { ok: false, firstSeen: NOW - settleMs })] });
+  const dold = diagnose(old, NOW, c);
+  assert.equal(dold.code, 'SERVICES_DOWN');
+  evaluateNotifications(old, dold, true, NOW, settleMs);
+  assert.match(evaluateNotifications(old, dold, true, NOW + MIN, settleMs)[0].text, /x is failing/);
+});
+
+test('settle: unsettled missing item is removed silently; no firstSeen counts as settled', () => {
+  const settleMs = 24 * 60 * MIN;
+  const st = mk({ items: [
+    item('container:new', 'container', { missing: true, missCount: 3, firstSeen: NOW - MIN }),
+    item('container:legacy', 'container', { missing: true, missCount: 3 }),
+  ] });
+  const lines = evaluateNotifications(st, diagnose(st, NOW, { ...cfg, settleMs }), true, NOW, settleMs);
+  assert.equal(st.items['container:new'], undefined);
+  assert.ok(st.items['container:legacy']);
+  assert.deepEqual(lines.map((l) => l.text).filter((t) => /disappeared/.test(t)), ['legacy disappeared from the Pi']);
 });

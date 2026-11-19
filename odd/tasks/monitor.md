@@ -17,6 +17,8 @@ Push notifications to the phone through an installable PWA.
 - [ ] T03 Home agents: Windows PowerShell + Task Scheduler, Linux cron (same writer)
 - [x] T04 Deploy on coolify.becode.com.ar, env secrets, domain (inline)
 - [x] T05 Install Pi agent cron, end-to-end check, push subscription test (inline)
+- [x] T06 Pi agent reports only Coolify-managed containers (b35828d)
+- [x] T07 Settle period: items alert only after SETTLE_HOURS (default 24) of being tracked (route: delegated writer, trigger: 2+ non-trivial files)
 
 ## Checks
 - `node --test` for diagnosis logic; local run with simulated heartbeats; live check after deploy.
@@ -28,3 +30,4 @@ Push notifications to the phone through an installable PWA.
 - T05 Pi cron installed; live: 42 items discovered, external probes from VPS ok except www.ai-router (no DNS).
 - T03 pending: PowerShell agent never executed (no pwsh on the Pi); needs a real Windows run. Push not tested end to end (needs a phone subscription).
 - Secrets in ~/.credentials/vigia.env.
+- T07 settle period: unsettled items (firstSeen < SETTLE_HOURS) are excluded from alerts and the banner, shown with a "new" tag; unsettled missing items are deleted silently; node --test 21/21 pass.

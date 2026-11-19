@@ -2,6 +2,13 @@
 export const PI_STALE_MS = 3 * 60 * 1000;
 export const HOME_STALE_MS = 15 * 60 * 1000;
 const EXT_STALE_MS = 5 * 60 * 1000;
+export const DEFAULT_SETTLE_MS = 24 * 60 * 60 * 1000;
+
+// An item only counts for alerts and the overall banner once it has been tracked for the
+// settle period. Items without firstSeen (old state) count as settled.
+export function isSettled(item, now, settleMs = DEFAULT_SETTLE_MS) {
+  return typeof item.firstSeen !== 'number' || now - item.firstSeen >= settleMs;
+}
 
 export function fmtAge(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -26,7 +33,7 @@ export function diagnose(state, now, cfg = {}) {
   const piHost = cfg.piHost || 'the Pi';
   const pi = state.pi || null;
   const all = Object.values(state.items || {});
-  const live = all.filter((i) => !i.missing);
+  const live = all.filter((i) => !i.missing && isSettled(i, now, cfg.settleMs));
   const webs = live.filter((i) => i.kind === 'web');
   const piFresh = !!pi && now - pi.lastSeen <= PI_STALE_MS;
   const sshProbe = state.probes?.ssh && now - state.probes.ssh.ts <= EXT_STALE_MS ? state.probes.ssh : null;

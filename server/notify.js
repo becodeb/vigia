@@ -1,7 +1,9 @@
 // Decides which notification lines to emit for one evaluation. Mutates state.notify.
+import { isSettled } from './diagnosis.js';
+
 const MISS_THRESHOLD = 3;
 
-export function evaluateNotifications(state, diag, piFresh) {
+export function evaluateNotifications(state, diag, piFresh, now, settleMs) {
   const n = (state.notify ||= { fails: {}, alerted: {} });
   n.fails ||= {};
   n.alerted ||= {};
@@ -39,6 +41,11 @@ export function evaluateNotifications(state, diag, piFresh) {
   };
 
   for (const it of Object.values(state.items || {})) {
+    if (!isSettled(it, now, settleMs)) {
+      // Temporary-looking items never alert; one that vanishes is dropped silently.
+      if (it.missing && (it.missCount || 0) >= MISS_THRESHOLD) delete state.items[it.id];
+      continue;
+    }
     if (it.missing) {
       const key = `miss:${it.id}`;
         if ((it.missCount || 0) >= MISS_THRESHOLD && !n.alerted[key]) {

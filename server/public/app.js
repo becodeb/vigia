@@ -51,7 +51,7 @@ function renderItem(it) {
     dots = dot(statusClass(it.status), it.status);
   }
   const row = h('div', { class: `item${it.missing ? ' missing' : ''}` },
-    h('div', { class: 'name' }, it.name, h('div', { class: 'detail' }, it.missing ? 'disappeared' : it.detail || '')),
+    h('div', { class: 'name' }, it.name, it.settled === false ? h('span', { class: 'muted', title: 'Not alerting yet' }, ` new · alerts in ${Math.max(1, Math.ceil(it.settleInMs / 3600_000))}h`) : '', h('div', { class: 'detail' }, it.missing ? 'disappeared' : it.detail || '')),
     dots);
   row.append(h('button', { class: 'x', title: it.missing ? 'Forget' : 'Stop monitoring this item', onclick: async () => {
     if (!it.missing && !confirm(`Stop monitoring ${it.name}?`)) return;

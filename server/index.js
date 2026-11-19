@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadState, saveState, addEvent, mergePiHeartbeat, mergeHomeHeartbeat } from './state.js';
-import { diagnose, PI_STALE_MS } from './diagnosis.js';
+import { diagnose, isSettled, PI_STALE_MS } from './diagnosis.js';
 import { evaluateNotifications } from './notify.js';
 import { runProbes } from './probes.js';
 import { createPush } from './push.js';
@@ -22,6 +22,7 @@ const cfg = {
   vapidSubject: env.VAPID_SUBJECT || 'mailto:admin@example.com',
   piHost: env.PI_HOST || 'mastro.becode.com.ar',
   piSshPort: Number(env.PI_SSH_PORT) || 22,
+  settleMs: (env.SETTLE_HOURS?.trim() && Number(env.SETTLE_HOURS) >= 0 ? Number(env.SETTLE_HOURS) : 24) * 3600_000,
   sessionSecret: env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
 };
 if (!env.SESSION_SECRET) console.warn('SESSION_SECRET not set: sessions reset on restart');
@@ -41,7 +42,7 @@ async function evaluate() {
   const now = Date.now();
   const diag = diagnose(state, now, cfg);
   const piFresh = !!state.pi && now - state.pi.lastSeen <= PI_STALE_MS;
-  const lines = evaluateNotifications(state, diag, piFresh);
+  const lines = evaluateNotifications(state, diag, piFresh, now, cfg.settleMs);
   for (const l of lines) addEvent(state, l.text, l.level, now);
   save();
   if (lines.length) {
@@ -134,6 +135,8 @@ function publicState() {
       name: i.name,
       detail: i.detail,
       missing: !!i.missing,
+      settled: isSettled(i, now, cfg.settleMs),
+      settleInMs: Math.max(0, cfg.settleMs - (now - i.firstSeen)) || 0,
       ext: i.ext ? { ok: i.ext.ok, detail: i.ext.detail } : null,
       ...diag.items[i.id],
     })),
