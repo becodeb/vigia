@@ -130,17 +130,22 @@ for line in read('containers.tsv').splitlines():
     status, health, res, labels = p[1], p[2], p[3], p[4]
     if name.startswith('buildx_buildkit'):
         continue
+    try:
+        labels = json.loads(labels) or {}
+    except ValueError:
+        labels = {}
+    if status == 'running':
+        for k, v in labels.items():
+            if re.fullmatch(r'traefik\.http\.routers\..+\.rule', k):
+                add_rule(v)
+    # Only Coolify-managed containers are services. Everything else (dev stacks under
+    # ~/projects, one-off `docker run`s) is temporary and must not raise alerts.
+    if labels.get('coolify.managed') != 'true' and not name.startswith('coolify'):
+        continue
     stable = res.strip() or re.sub(r'-\d{12,}$', '', name)
     if stable in ignore:
         continue
     groups.setdefault(stable, []).append((status, health))
-    if status == 'running':
-        try:
-            for k, v in json.loads(labels).items():
-                if re.fullmatch(r'traefik\.http\.routers\..+\.rule', k):
-                    add_rule(v)
-        except ValueError:
-            pass
 with open(os.path.join(t, 'containers.items'), 'w') as f:
     for stable, members in sorted(groups.items()):
         running = [m for m in members if m[0] == 'running']
