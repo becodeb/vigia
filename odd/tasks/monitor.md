@@ -21,7 +21,7 @@ Push notifications to the phone through an installable PWA.
 - [x] T07 Settle period: items alert only after SETTLE_HOURS (default 24) of being tracked (route: delegated writer, trigger: 2+ non-trivial files)
 - [x] T08 Quiet notifications: push only for problems that persist ALERT_MINUTES (default 5) of wall-clock time, never for warn-level banner changes or disappeared items; retry transient web probe errors once; suppress per-item alerts during a whole-Pi outage (route: delegated writer, trigger: 2+ non-trivial files; bf36918, a324405 resets item timers after a whole outage)
 - [x] T09 Pi agent skips Coolify deployment helper containers (no coolify.type, coolify-helper image) (same writer; de93865)
-- [ ] T10 Deploy server (includes unreleased T07) and reinstall Pi agent; check live events (inline, needs user OK to push)
+- [x] T10 Deploy server (includes unreleased T07) and reinstall Pi agent; check live events (inline, user approved push 2026-12-07)
 
 ## Checks
 - `node --test` for diagnosis logic; local run with simulated heartbeats; live check after deploy.
@@ -36,3 +36,4 @@ Push notifications to the phone through an installable PWA.
 - Secrets in ~/.credentials/vigia.env.
 - T07 settle period: unsettled items (firstSeen < SETTLE_HOURS) are excluded from alerts and the banner, shown with a "new" tag; unsettled missing items are deleted silently; node --test 21/21 pass.
 - T08/T09: node --test 27/27 pass; VIGIA_DRY=1 on the Pi reports 33 items, 14 containers, no random-id helpers, real apps (contable-mma, acero, hormigon, coolify-*) present. Not yet deployed (T10).
+- T10: pushed a56090e to main, Coolify deployment smifuekximgggxoxb5tepxgi finished, Pi agent reinstalled; live /api/state: diag OK, settle field present, 0 live random-id items.
