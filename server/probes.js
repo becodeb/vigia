@@ -2,7 +2,7 @@ import net from 'node:net';
 import dns from 'node:dns/promises';
 import { execFile } from 'node:child_process';
 
-export async function probeWeb(host) {
+async function probeWebOnce(host) {
   try {
     const res = await fetch(`https://${host}/`, {
       signal: AbortSignal.timeout(10000),
@@ -10,10 +10,20 @@ export async function probeWeb(host) {
       headers: { 'user-agent': 'vigia-probe/1' },
     });
     res.body?.cancel().catch(() => {});
-    return { ok: res.status < 500, detail: `HTTP ${res.status}` };
+    return { ok: res.status < 500, detail: `HTTP ${res.status}`, thrown: false };
   } catch (e) {
-    return { ok: false, detail: e?.cause?.code || e?.name || 'error' };
+    return { ok: false, detail: e?.cause?.code || e?.name || 'error', thrown: true };
   }
+}
+
+// A thrown network error (DNS blip, reset) is retried once after a short pause; an HTTP response never is.
+export async function probeWeb(host, retryDelayMs = 2000) {
+  let r = await probeWebOnce(host);
+  if (r.thrown) {
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    r = await probeWebOnce(host);
+  }
+  return { ok: r.ok, detail: r.detail };
 }
 
 export function probeTcp(host, port, timeoutMs = 5000) {

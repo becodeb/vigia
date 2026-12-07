@@ -23,6 +23,7 @@ const cfg = {
   piHost: env.PI_HOST || 'mastro.becode.com.ar',
   piSshPort: Number(env.PI_SSH_PORT) || 22,
   settleMs: (env.SETTLE_HOURS?.trim() && Number(env.SETTLE_HOURS) >= 0 ? Number(env.SETTLE_HOURS) : 24) * 3600_000,
+  alertMs: (env.ALERT_MINUTES?.trim() && Number(env.ALERT_MINUTES) >= 0 ? Number(env.ALERT_MINUTES) : 5) * 60_000,
   sessionSecret: env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
 };
 if (!env.SESSION_SECRET) console.warn('SESSION_SECRET not set: sessions reset on restart');
@@ -42,13 +43,15 @@ async function evaluate() {
   const now = Date.now();
   const diag = diagnose(state, now, cfg);
   const piFresh = !!state.pi && now - state.pi.lastSeen <= PI_STALE_MS;
-  const lines = evaluateNotifications(state, diag, piFresh, now, cfg.settleMs);
+  const lines = evaluateNotifications(state, diag, piFresh, now, cfg.settleMs, cfg.alertMs);
   for (const l of lines) addEvent(state, l.text, l.level, now);
   save();
-  if (lines.length) {
-    const worst = lines.some((l) => l.level === 'down') ? 'down' : lines.some((l) => l.level === 'warn') ? 'warn' : 'ok';
+  // Silent lines (e.g. "disappeared") are logged as events but never pushed.
+  const pushed = lines.filter((l) => !l.silent);
+  if (pushed.length) {
+    const worst = pushed.some((l) => l.level === 'down') ? 'down' : pushed.some((l) => l.level === 'warn') ? 'warn' : 'ok';
     const title = `vigia: ${worst === 'ok' ? 'recovered' : diag.title}`;
-    await push.sendAll(title, lines.map((l) => l.text).join('\n'));
+    await push.sendAll(title, pushed.map((l) => l.text).join('\n'));
     save();
   }
 }

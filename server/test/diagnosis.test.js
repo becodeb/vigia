@@ -115,39 +115,170 @@ test('missing items are ignored by the diagnosis', () => {
 // ---- notifications
 function evalN(st, n = 1) {
   let lines = [];
-  for (let i = 0; i < n; i++) lines = evaluateNotifications(st, diagnose(st, NOW, cfg), true, NOW);
+  for (let i = 0; i < n; i++) lines = evaluateNotifications(st, diagnose(st, NOW, cfg), true, NOW, undefined, ALERT);
   return lines;
 }
+const ALERT = 5 * MIN;
+// Evaluate at `now` (the fixture timestamps are relative to NOW, so shift the whole world with it).
+function evalAt(st, now, { settleMs = 0 } = {}) {
+  return evaluateNotifications(st, diagnose(st, now, cfg), !!st.pi && now - st.pi.lastSeen <= 3 * MIN, now, settleMs, ALERT);
+}
+// Heartbeat-style world: Pi and probes refreshed at `now`.
+function worldAt(now, o) {
+  const st = mk(o);
+  st.pi.lastSeen = now;
+  st.probes.ssh.ts = now;
+  st.probes.dns.ts = now;
+  for (const it of Object.values(st.items)) if (it.ext) it.ext.ts = now;
+  return st;
+}
+function refresh(st, now) {
+  st.pi.lastSeen = now;
+  st.probes.ssh.ts = now;
+  st.probes.dns.ts = now;
+  for (const it of Object.values(st.items)) if (it.ext) it.ext.ts = now;
+}
 
-test('notify: item must fail twice, recovery notifies once', () => {
-  const st = mk({ items: [item('container:db', 'container')] });
-  evalN(st); // baseline
+test('notify: a failure that clears before alertMs emits nothing at all', () => {
+  const st = worldAt(NOW, { items: [item('container:db', 'container'), web('a.com')] });
+  const all = [];
+  all.push(...evalAt(st, NOW));
   st.items['container:db'].ok = false;
-  assert.equal(evalN(st).filter((l) => /failing/.test(l.text)).length, 0);
-  assert.equal(evalN(st).filter((l) => /failing/.test(l.text)).length, 1);
-  assert.equal(evalN(st).filter((l) => /failing/.test(l.text)).length, 0);
+  st.items['web:a.com'].ext = { ok: false, detail: 'EAI_AGAIN', ts: NOW };
+  // many evaluations (heartbeat + tick) in the first minutes
+  for (let s = 0; s <= 200; s += 20) {
+    refresh(st, NOW + s * 1000);
+    st.items['web:a.com'].ext.ts = NOW + s * 1000;
+    all.push(...evalAt(st, NOW + s * 1000));
+  }
   st.items['container:db'].ok = true;
-  const rec = evalN(st).filter((l) => /recovered/.test(l.text));
+  st.items['web:a.com'].ext = { ok: true, detail: 'HTTP 200', ts: NOW + 220_000 };
+  refresh(st, NOW + 220_000);
+  all.push(...evalAt(st, NOW + 220_000));
+  all.push(...evalAt(st, NOW + 240_000));
+  assert.deepEqual(all, []);
+});
+
+test('notify: a sustained item failure alerts once, recovery notifies once', () => {
+  const st = worldAt(NOW, { items: [item('container:db', 'container')] });
+  evalAt(st, NOW);
+  st.items['container:db'].ok = false;
+  st.items['container:db'].detail = 'exited';
+  const texts = [];
+  for (let s = 60; s <= 600; s += 30) {
+    refresh(st, NOW + s * 1000);
+    texts.push(...evalAt(st, NOW + s * 1000).map((l) => l.text));
+  }
+  // first failing observation at +60s, so it alerts at +360s, once
+  assert.deepEqual(texts, ['db is failing (exited)']);
+  st.items['container:db'].ok = true;
+  refresh(st, NOW + 630_000);
+  assert.deepEqual(evalAt(st, NOW + 630_000), [{ level: 'ok', text: 'db recovered' }]);
+  refresh(st, NOW + 660_000);
+  assert.deepEqual(evalAt(st, NOW + 660_000), []);
+});
+
+test('notify: an external failure alerts after alertMs and recovers once', () => {
+  const st = worldAt(NOW, { items: [web('a.com')] });
+  evalAt(st, NOW);
+  st.items['web:a.com'].ext = { ok: false, detail: 'ETIMEDOUT', ts: NOW };
+  assert.deepEqual(evalAt(st, NOW), []);
+  refresh(st, NOW + ALERT);
+  st.items['web:a.com'].ext = { ok: false, detail: 'ETIMEDOUT', ts: NOW + ALERT };
+  const lines = evalAt(st, NOW + ALERT);
+  assert.deepEqual(lines.map((l) => l.text), ['a.com fails from outside']);
+  assert.deepEqual(evalAt(st, NOW + ALERT + 1000), []);
+  st.items['web:a.com'].ext = { ok: true, detail: 'HTTP 200', ts: NOW + ALERT + 60_000 };
+  refresh(st, NOW + ALERT + 60_000);
+  assert.deepEqual(evalAt(st, NOW + ALERT + 60_000).map((l) => l.text), ['a.com reachable from outside again']);
+});
+
+test('notify: banner-only codes (EXTERNAL_PARTIAL, SERVICES_DOWN) never produce their own line', () => {
+  const st = worldAt(NOW, { items: [web('a.com'), item('container:db', 'container')] });
+  evalAt(st, NOW);
+  st.items['web:a.com'].ext = { ok: false, detail: 'EAI_AGAIN', ts: NOW };
+  assert.equal(diagnose(st, NOW, cfg).code, 'EXTERNAL_PARTIAL');
+  assert.deepEqual(evalAt(st, NOW + 10_000), []);
+  st.items['container:db'].ok = false;
+  assert.equal(diagnose(st, NOW, cfg).code, 'SERVICES_DOWN');
+  const lines = evalAt(st, NOW + 20_000);
+  assert.deepEqual(lines, []);
+  // after alertMs only the per-item lines appear, no banner duplicate
+  refresh(st, NOW + 10 * MIN);
+  st.items['web:a.com'].ext.ts = NOW + 10 * MIN;
+  const later = evalAt(st, NOW + 10 * MIN).map((l) => l.text).sort();
+  assert.deepEqual(later, ['a.com fails from outside', 'db is failing']);
+});
+
+test('notify: sustained PI_OFF alerts once with no per-item lines, HOME_OFFLINE does not re-alert, recovery once', () => {
+  const st = worldAt(NOW, { items: [web('a.com'), item('container:db', 'container')] });
+  evalAt(st, NOW);
+  // Pi goes silent; router still answers => PI_OFF
+  const silent = (t, routerOk) => {
+    st.pi.lastSeen = NOW;
+    st.probes.ssh = { ok: false, ts: t };
+    st.probes.dns = { ip: '1.1.1.1', ts: t };
+    st.probes.router = { ok: routerOk, ip: '1.2.3.4', ts: t };
+    st.routerEverOk = true;
+    st.items['web:a.com'].ext = { ok: false, detail: 'ETIMEDOUT', ts: t };
+    return evalAt(st, t);
+  };
+  const t0 = NOW + 10 * MIN;
+  assert.equal(diagnose({ ...st, probes: { ...st.probes, ssh: { ok: false, ts: t0 }, router: { ok: true, ip: '1.2.3.4', ts: t0 } } }, t0, cfg).code, 'PI_OFF');
+  assert.deepEqual(silent(t0, true), []); // outage starts, nothing yet
+  assert.deepEqual(silent(t0 + 2 * MIN, true), []);
+  const alert = silent(t0 + ALERT, true);
+  assert.equal(alert.length, 1);
+  assert.match(alert[0].text, /off, hung/);
+  assert.deepEqual(silent(t0 + ALERT + MIN, true), []);
+  // router goes silent too: code changes to HOME_OFFLINE, no re-alert
+  assert.equal(silent(t0 + ALERT + 2 * MIN, false).length, 0);
+  assert.equal(diagnose(st, t0 + ALERT + 2 * MIN, cfg).code, 'HOME_OFFLINE');
+  assert.deepEqual(silent(t0 + 3 * ALERT, false), []);
+  // Pi is back
+  const back = t0 + 4 * ALERT;
+  st.pi.lastSeen = back;
+  st.probes = { ssh: { ok: true, ts: back }, dns: { ip: '1.1.1.1', ts: back }, router: { ok: true, ip: '1.2.3.4', ts: back } };
+  st.items['web:a.com'].ext = { ok: true, detail: 'HTTP 200', ts: back };
+  const rec = evalAt(st, back);
   assert.equal(rec.length, 1);
-  assert.equal(evalN(st).filter((l) => /recovered/.test(l.text)).length, 0);
+  assert.equal(rec[0].level, 'ok');
+  assert.match(rec[0].text, /^Recovered: /);
+  assert.deepEqual(evalAt(st, back + 1000), []);
 });
 
-test('notify: overall change needs two consecutive evaluations', () => {
-  const st = mk({ items: [web('a.com')] });
-  evalN(st);
-  st.items['web:a.com'].ok = false;
-  const first = evalN(st).filter((l) => /service/.test(l.text) && /down/.test(l.text));
-  assert.equal(first.length, 0);
-  assert.ok(evalN(st).some((l) => l.level === 'warn' && /1 service down/.test(l.text)));
+test('notify: a short outage that clears before alertMs emits nothing', () => {
+  const st = worldAt(NOW, { items: [web('a.com')] });
+  evalAt(st, NOW);
+  st.pi.lastSeen = NOW - 20 * MIN;
+  st.probes.router = { ok: true, ip: '1.2.3.4', ts: NOW };
+  st.probes.ssh = { ok: false, ts: NOW };
+  assert.deepEqual(evalAt(st, NOW + MIN), []);
+  refresh(st, NOW + 2 * MIN);
+  assert.deepEqual(evalAt(st, NOW + 2 * MIN), []);
+  assert.deepEqual(evalAt(st, NOW + 3 * MIN), []);
+  assert.equal(st.notify.outage, undefined);
 });
 
-test('notify: disappeared item pushes once after 3 missed heartbeats', () => {
+test('notify: disappeared item emits only a silent line, once', () => {
   const st = mk({ items: [item('container:x', 'container', { missing: true, missCount: 2 })] });
   evalN(st);
   assert.equal(evalN(st).filter((l) => /disappeared/.test(l.text)).length, 0);
   st.items['container:x'].missCount = 3;
-  assert.equal(evalN(st).filter((l) => /disappeared/.test(l.text)).length, 1);
-  assert.equal(evalN(st).filter((l) => /disappeared/.test(l.text)).length, 0);
+  const lines = evalN(st);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /disappeared/);
+  assert.equal(lines[0].silent, true);
+  assert.equal(evalN(st).length, 0);
+});
+
+test('notify: old persisted state with notify.fails loads and works', () => {
+  const st = worldAt(NOW, { items: [item('container:db', 'container', { ok: false })] });
+  st.notify = { fails: { 'int:container:db': 5 }, alerted: { 'int:container:db': true }, code: 'SERVICES_DOWN', level: 'warn', pend: { code: 'OK', n: 1 } };
+  assert.deepEqual(evalAt(st, NOW), []); // already alerted under the old scheme
+  assert.equal(st.notify.fails, undefined);
+  st.items['container:db'].ok = true;
+  assert.deepEqual(evalAt(st, NOW + MIN).map((l) => l.text), ['db recovered']);
 });
 
 import { mergePiHeartbeat } from '../state.js';
@@ -192,7 +323,8 @@ test('settle: unsettled failing container keeps diag OK and emits no line; settl
   const dold = diagnose(old, NOW, c);
   assert.equal(dold.code, 'SERVICES_DOWN');
   evaluateNotifications(old, dold, true, NOW, settleMs);
-  assert.match(evaluateNotifications(old, dold, true, NOW + MIN, settleMs)[0].text, /x is failing/);
+  assert.deepEqual(evaluateNotifications(old, dold, true, NOW + MIN, settleMs, ALERT), []);
+  assert.match(evaluateNotifications(old, dold, true, NOW + ALERT, settleMs, ALERT)[0].text, /x is failing/);
 });
 
 test('settle: unsettled missing item is removed silently; no firstSeen counts as settled', () => {

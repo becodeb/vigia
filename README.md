@@ -41,7 +41,8 @@ recovery notifies once. One push per evaluation.
 2. New Coolify resource from this repo using `docker-compose.yml`. Set the domain on service `app`
    (port 3000) and these variables: `DASH_PASSWORD`, `PI_TOKEN`, `HOME_TOKEN`, `VAPID_PUBLIC_KEY`,
    `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:you@example.com`), `PI_HOST`
-   (default `mastro.becode.com.ar`), `PI_SSH_PORT` (default 22), `SESSION_SECRET`.
+   (default `mastro.becode.com.ar`), `PI_SSH_PORT` (default 22), `SESSION_SECRET`, `ALERT_MINUTES` (default 5: a problem must
+   persist this long before it is pushed; short blips never notify).
 3. Open the site, log in, press "Enable notifications" (on iPhone, add to the home screen first).
 
 State lives in the `vigia-data` volume. Local run: `cd server && npm ci && PORT=3000 DATA_DIR=./data DASH_PASSWORD=x PI_TOKEN=x HOME_TOKEN=y node index.js`.

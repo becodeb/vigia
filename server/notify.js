@@ -1,45 +1,56 @@
 // Decides which notification lines to emit for one evaluation. Mutates state.notify.
+// A push must mean "something is really broken": problems alert only after persisting for
+// alertMs of wall-clock time (evaluations run on every heartbeat and probe tick, so counting
+// evaluations would not measure duration). Lines flagged `silent` go to the event log only.
 import { isSettled } from './diagnosis.js';
 
 const MISS_THRESHOLD = 3;
+export const DEFAULT_ALERT_MS = 5 * 60_000;
+// Warn-level banner codes already covered by the per-item checks: they never get their own line.
+const ITEM_COVERED_CODES = new Set(['OK', 'SERVICES_DOWN', 'EXTERNAL_PARTIAL']);
 
-export function evaluateNotifications(state, diag, piFresh, now, settleMs) {
-  const n = (state.notify ||= { fails: {}, alerted: {} });
-  n.fails ||= {};
+export function evaluateNotifications(state, diag, piFresh, now, settleMs, alertMs = DEFAULT_ALERT_MS) {
+  const n = (state.notify ||= {});
+  n.since ||= {};
   n.alerted ||= {};
+  // Left over from the old evaluation-count design
+  delete n.fails;
+  delete n.code;
+  delete n.level;
+  delete n.pend;
   const lines = [];
 
-  // Overall change: must hold for 2 consecutive evaluations
-  if (n.code === undefined) {
-    n.code = diag.code;
-    n.level = diag.level;
-    if (diag.level !== 'ok') lines.push({ level: diag.level, text: `${diag.title}. ${diag.detail}` });
-  } else if (diag.code !== n.code) {
-    n.pend = n.pend && n.pend.code === diag.code ? { code: diag.code, n: n.pend.n + 1 } : { code: diag.code, n: 1 };
-    if (n.pend.n >= 2) {
-      lines.push({ level: diag.level, text: diag.level === 'ok' ? `Recovered: ${diag.title}` : `${diag.title}. ${diag.detail}` });
-      n.code = diag.code;
-      n.level = diag.level;
-      n.pend = null;
+  // Overall outage (PI_OFF, HOME_OFFLINE, ...): one alert once it has lasted alertMs, one recovery.
+  // Switching between outage codes keeps the timer and does not re-alert.
+  if (!ITEM_COVERED_CODES.has(diag.code)) {
+    n.outage ||= { since: now, alerted: false };
+    if (!n.outage.alerted && now - n.outage.since >= alertMs) {
+      n.outage.alerted = true;
+      lines.push({ level: diag.level, text: `${diag.title}. ${diag.detail}` });
     }
-  } else {
-    n.pend = null;
+  } else if (n.outage) {
+    if (n.outage.alerted && diag.code === 'OK') lines.push({ level: 'ok', text: `Recovered: ${diag.title}` });
+    else if (n.outage.alerted) lines.push({ level: 'ok', text: 'Recovered: the outage is over' });
+    delete n.outage;
   }
 
+  // Time-based per-item check: alert once the condition has held for alertMs; any good observation
+  // resets the timer, and a recovery line is emitted only if an alert was actually sent.
   const check = (key, failing, failText, okText) => {
     if (failing) {
-      n.fails[key] = (n.fails[key] || 0) + 1;
-      if (n.fails[key] >= 2 && !n.alerted[key]) {
+      n.since[key] ??= now;
+      if (!n.alerted[key] && now - n.since[key] >= alertMs) {
         n.alerted[key] = true;
         lines.push({ level: 'warn', text: failText });
       }
     } else {
       if (n.alerted[key]) lines.push({ level: 'ok', text: okText });
-      delete n.fails[key];
+      delete n.since[key];
       delete n.alerted[key];
     }
   };
 
+  const wholeOutage = diag.level === 'down';
   for (const it of Object.values(state.items || {})) {
     if (!isSettled(it, now, settleMs)) {
       // Temporary-looking items never alert; one that vanishes is dropped silently.
@@ -48,22 +59,24 @@ export function evaluateNotifications(state, diag, piFresh, now, settleMs) {
     }
     if (it.missing) {
       const key = `miss:${it.id}`;
-        if ((it.missCount || 0) >= MISS_THRESHOLD && !n.alerted[key]) {
+      if ((it.missCount || 0) >= MISS_THRESHOLD && !n.alerted[key]) {
         n.alerted[key] = true;
-        lines.push({ level: 'warn', text: `${it.name} disappeared from the Pi` });
+        lines.push({ level: 'warn', text: `${it.name} disappeared from the Pi`, silent: true });
       }
       continue;
     }
     delete n.alerted[`miss:${it.id}`];
+    // During a whole Pi/home/path outage the outage alert covers everything: timers stay untouched.
+    if (wholeOutage) continue;
     if (piFresh) check(`int:${it.id}`, !it.ok, `${it.name} is failing${it.detail ? ` (${it.detail})` : ''}`, `${it.name} recovered`);
     const ext = diag.items?.[it.id]?.externalOk;
-    if (it.kind === 'web' && (ext === true || ext === false) && diag.code !== 'PATH_BROKEN') {
+    if (it.kind === 'web' && (ext === true || ext === false)) {
       check(`ext:${it.id}`, ext === false, `${it.name} fails from outside`, `${it.name} reachable from outside again`);
     }
   }
   // Forget keys of items that no longer exist
   const ids = new Set(Object.keys(state.items || {}));
-  for (const store of [n.fails, n.alerted]) {
+  for (const store of [n.since, n.alerted]) {
     for (const k of Object.keys(store)) if (!ids.has(k.slice(k.indexOf(':') + 1))) delete store[k];
   }
   return lines;
