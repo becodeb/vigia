@@ -53,7 +53,7 @@ add_item() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$(clean "${5:-}"
 # ---------- docker + traefik sources
 if command -v docker > /dev/null 2>&1; then
   docker ps -aq 2> /dev/null | xargs -r docker inspect --format \
-    '{{.Name}}{{"\t"}}{{.State.Status}}{{"\t"}}{{if .State.Health}}{{.State.Health.Status}}{{end}}{{"\t"}}{{index .Config.Labels "coolify.resourceName"}}{{"\t"}}{{json .Config.Labels}}' \
+    '{{.Name}}{{"\t"}}{{.State.Status}}{{"\t"}}{{if .State.Health}}{{.State.Health.Status}}{{end}}{{"\t"}}{{index .Config.Labels "coolify.resourceName"}}{{"\t"}}{{json .Config.Labels}}{{"\t"}}{{.Config.Image}}' \
     > "$T/containers.tsv" 2> /dev/null
   timeout 8 docker exec coolify-proxy sh -c 'cat /traefik/dynamic/*.yaml /traefik/dynamic/*.yml 2>/dev/null' > "$T/traefik.txt" 2> /dev/null
 fi
@@ -128,6 +128,7 @@ for line in read('containers.tsv').splitlines():
         continue
     name = p[0].lstrip('/')
     status, health, res, labels = p[1], p[2], p[3], p[4]
+    image = p[5] if len(p) > 5 else ''
     if name.startswith('buildx_buildkit'):
         continue
     try:
@@ -141,6 +142,10 @@ for line in read('containers.tsv').splitlines():
     # Only Coolify-managed containers are services. Everything else (dev stacks under
     # ~/projects, one-off `docker run`s) is temporary and must not raise alerts.
     if labels.get('coolify.managed') != 'true' and not name.startswith('coolify'):
+        continue
+    # Coolify deployment helpers: named by deployment uuid, no coolify.type (real apps, services and
+    # databases carry it). coolify-proxy and coolify-sentinel are kept by name.
+    if 'coolify-helper' in image or (labels.get('coolify.managed') == 'true' and not labels.get('coolify.type') and not name.startswith('coolify')):
         continue
     stable = res.strip() or re.sub(r'-\d{12,}$', '', name)
     if stable in ignore:
