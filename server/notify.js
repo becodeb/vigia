@@ -51,6 +51,9 @@ export function evaluateNotifications(state, diag, piFresh, now, settleMs, alert
   };
 
   const wholeOutage = diag.level === 'down';
+  // Per-item timers restart after a whole outage, so containers still booting after a Pi
+  // reboot do not alert on a failure that began before the outage. Sent alerts are kept.
+  if (wholeOutage) n.since = {};
   for (const it of Object.values(state.items || {})) {
     if (!isSettled(it, now, settleMs)) {
       // Temporary-looking items never alert; one that vanishes is dropped silently.
@@ -66,7 +69,7 @@ export function evaluateNotifications(state, diag, piFresh, now, settleMs, alert
       continue;
     }
     delete n.alerted[`miss:${it.id}`];
-    // During a whole Pi/home/path outage the outage alert covers everything: timers stay untouched.
+    // During a whole Pi/home/path outage the outage alert covers everything.
     if (wholeOutage) continue;
     if (piFresh) check(`int:${it.id}`, !it.ok, `${it.name} is failing${it.detail ? ` (${it.detail})` : ''}`, `${it.name} recovered`);
     const ext = diag.items?.[it.id]?.externalOk;

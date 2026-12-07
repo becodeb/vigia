@@ -338,3 +338,13 @@ test('settle: unsettled missing item is removed silently; no firstSeen counts as
   assert.ok(st.items['container:legacy']);
   assert.deepEqual(lines.map((l) => l.text).filter((t) => /disappeared/.test(t)), ['legacy disappeared from the Pi']);
 });
+
+test('notify: a whole outage restarts per-item timers, so a failure from before it does not alert on return', () => {
+  const st = { items: { 'container:x': { id: 'container:x', kind: 'container', name: 'x', ok: false } }, notify: {} };
+  const d = (level, code) => ({ level, code, title: code, detail: '', items: {} });
+  assert.deepEqual(evaluateNotifications(st, d('warn', 'SERVICES_DOWN'), true, NOW, 0, ALERT), []);
+  assert.deepEqual(evaluateNotifications(st, d('down', 'PI_OFF'), false, NOW + MIN, 0, ALERT), []);
+  // Pi back long after the failure began: the timer starts again from now
+  assert.deepEqual(evaluateNotifications(st, d('warn', 'SERVICES_DOWN'), true, NOW + 10 * MIN, 0, ALERT), []);
+  assert.match(evaluateNotifications(st, d('warn', 'SERVICES_DOWN'), true, NOW + 10 * MIN + ALERT, 0, ALERT)[0].text, /x is failing/);
+});
